@@ -13,7 +13,7 @@ object BrandConfig {
      * once the companion site in /web is deployed. When empty, share links and QR codes use the
      * working in-app deep link (`blaboo://u/{username}`) so users never hit a 404 page.
      */
-    const val LINK_DOMAIN = ""
+    const val LINK_DOMAIN = "web-five-tan-62.vercel.app"
     const val DEEP_LINK_SCHEME = "blaboo"
     const val DEEP_LINK_HOST = "u"
     const val MAX_MESSAGE_LENGTH = 300

@@ -108,10 +108,17 @@ class MainActivity : ComponentActivity() {
 
     private fun extractHandleFromIntent(intent: Intent?): String? {
         val data = intent?.data ?: return null
-        if (data.scheme != BrandConfig.DEEP_LINK_SCHEME || data.host != BrandConfig.DEEP_LINK_HOST) {
-            return null
+        val rawHandle = when {
+            data.scheme == BrandConfig.DEEP_LINK_SCHEME && data.host == BrandConfig.DEEP_LINK_HOST ->
+                data.lastPathSegment
+            BrandConfig.hasLiveWebDomain &&
+                data.scheme == "https" &&
+                data.host.equals(BrandConfig.LINK_DOMAIN, ignoreCase = true) &&
+                data.pathSegments.firstOrNull() == BrandConfig.DEEP_LINK_HOST ->
+                data.pathSegments.getOrNull(1)
+            else -> null
         }
-        return data.lastPathSegment?.trim()?.removePrefix("@")?.takeIf { it.isNotBlank() }
+        return rawHandle?.trim()?.removePrefix("@")?.takeIf { it.isNotBlank() }
     }
 }
 
