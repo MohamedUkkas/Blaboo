@@ -1,0 +1,6 @@
+{
+  "name": "Blaboo",
+  "description": "A fun place where thoughts turn into conversations. Let it blab.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

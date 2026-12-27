@@ -1,0 +1,234 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Private user account and profile metadata isolated to the authenticated owner.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID matching the document ID." },
+        "email": { "type": "string", "description": "Optional account email (private, owner-only)." },
+        "username": { "type": "string", "description": "Display handle (3-20 alphanumeric/underscore chars)." },
+        "usernameLower": { "type": "string", "description": "Lowercase normalized handle for uniqueness." },
+        "displayName": { "type": "string", "description": "Public display name (1-40 chars)." },
+        "bio": { "type": "string", "description": "Optional short biography (0-180 chars)." },
+        "avatarPreset": { "type": "string", "description": "Avatar color preset ID." },
+        "themeId": { "type": "string", "description": "Profile accent theme ID." },
+        "onboardingComplete": { "type": "boolean", "description": "Whether onboarding steps are finished." },
+        "accountStatus": { "type": "string", "enum": ["ACTIVE", "PAUSED"], "description": "Account state." },
+        "totalReceived": { "type": "integer", "description": "Cached counter of received anonymous drops." },
+        "lastUsernameChangeAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last username change." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written on create via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp updated via FieldValue.serverTimestamp()." }
+      },
+      "required": ["uid", "username", "usernameLower", "displayName", "onboardingComplete", "accountStatus", "totalReceived", "createdAt", "updatedAt"]
+    },
+    "UsernameReservation": {
+      "title": "UsernameReservation",
+      "description": "Atomic lowercase username reservation record preventing squatting and race conditions.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "description": "UID of the owning account." },
+        "username": { "type": "string", "description": "Original cased username." },
+        "usernameLower": { "type": "string", "description": "Lowercase username matching document ID." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["ownerUid", "username", "usernameLower", "createdAt"]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "PII-free public profile shown at /u/{username} for receiving anonymous drops.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "description": "Recipient Firebase UID." },
+        "username": { "type": "string", "description": "Display handle." },
+        "usernameLower": { "type": "string", "description": "Lowercase handle matching document ID." },
+        "displayName": { "type": "string", "description": "Display name (1-40 chars)." },
+        "bio": { "type": "string", "description": "Short bio (0-180 chars)." },
+        "avatarPreset": { "type": "string", "description": "Avatar preset ID." },
+        "themeId": { "type": "string", "description": "Accent theme ID." },
+        "acceptingMessages": { "type": "boolean", "description": "Whether anonymous submissions are enabled." },
+        "filterSensitive": { "type": "boolean", "description": "Whether recipient filters sensitive terms." },
+        "promptText": { "type": "string", "description": "Featured question prompt shown above drop box." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["ownerUid", "username", "usernameLower", "displayName", "acceptingMessages", "filterSensitive", "createdAt", "updatedAt"]
+    },
+    "UserSettings": {
+      "title": "UserSettings",
+      "description": "Privacy, moderation, notification, and appearance preferences.",
+      "type": "object",
+      "properties": {
+        "themeMode": { "type": "string", "enum": ["SYSTEM", "LIGHT", "DARK"] },
+        "accentTheme": { "type": "string", "enum": ["ELECTRIC", "CORAL", "MINT", "SUNSET"] },
+        "acceptingMessages": { "type": "boolean" },
+        "filterSensitive": { "type": "boolean" },
+        "requirePromptContext": { "type": "boolean" },
+        "blockLinksInMessages": { "type": "boolean" },
+        "lockScreenPrivacy": { "type": "boolean" },
+        "notifyNewMessages": { "type": "boolean" },
+        "notifyModeration": { "type": "boolean" },
+        "showWatermarkOnCards": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["themeMode", "accentTheme", "acceptingMessages", "filterSensitive", "updatedAt"]
+    },
+    "AnonymousMessage": {
+      "title": "AnonymousMessage",
+      "description": "Private anonymous drop in a recipient's inbox. Contains zero sender identity fields.",
+      "type": "object",
+      "properties": {
+        "recipientUid": { "type": "string", "description": "Owner UID matching parent path." },
+        "content": { "type": "string", "description": "Message body (1-300 chars)." },
+        "promptTag": { "type": "string", "description": "Optional prompt category or label." },
+        "status": { "type": "string", "enum": ["UNREAD", "READ", "ARCHIVED"] },
+        "starred": { "type": "boolean" },
+        "moderationStatus": { "type": "string", "enum": ["CLEAN", "FLAGGED", "HIDDEN"] },
+        "replyId": { "type": "string", "description": "Optional ID of linked reply card." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["recipientUid", "content", "status", "starred", "moderationStatus", "createdAt", "updatedAt"]
+    },
+    "ReplyCard": {
+      "title": "ReplyCard",
+      "description": "Recipient reply draft or consent-approved response card.",
+      "type": "object",
+      "properties": {
+        "recipientUid": { "type": "string" },
+        "messageId": { "type": "string" },
+        "questionText": { "type": "string" },
+        "responseText": { "type": "string" },
+        "templateId": { "type": "string", "enum": ["MINIMAL", "GRADIENT", "PLAYFUL", "DARK", "COLORFUL", "EDITORIAL"] },
+        "showIdentity": { "type": "boolean" },
+        "showWatermark": { "type": "boolean" },
+        "publicationStatus": { "type": "string", "enum": ["DRAFT", "PUBLISHED"] },
+        "publishedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["recipientUid", "messageId", "questionText", "responseText", "templateId", "showIdentity", "showWatermark", "publicationStatus", "createdAt", "updatedAt"]
+    },
+    "PublishedCard": {
+      "title": "PublishedCard",
+      "description": "Explicitly consent-published Q&A card visible to signed-in community members.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "username": { "type": "string" },
+        "displayName": { "type": "string" },
+        "questionText": { "type": "string" },
+        "responseText": { "type": "string" },
+        "templateId": { "type": "string", "enum": ["MINIMAL", "GRADIENT", "PLAYFUL", "DARK", "COLORFUL", "EDITORIAL"] },
+        "showIdentity": { "type": "boolean" },
+        "showWatermark": { "type": "boolean" },
+        "published": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "questionText", "responseText", "templateId", "showIdentity", "showWatermark", "published", "createdAt", "updatedAt"]
+    },
+    "AbuseReport": {
+      "title": "AbuseReport",
+      "description": "Safety report and optional appeal record owned by the reporting user.",
+      "type": "object",
+      "properties": {
+        "reporterUid": { "type": "string" },
+        "targetType": { "type": "string", "enum": ["MESSAGE", "PROFILE"] },
+        "targetId": { "type": "string" },
+        "reason": { "type": "string" },
+        "details": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "REVIEWED", "APPEALED", "CLOSED"] },
+        "appealNote": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reporterUid", "targetType", "targetId", "reason", "status", "createdAt", "updatedAt"]
+    },
+    "BlockedSource": {
+      "title": "BlockedSource",
+      "description": "Privacy-preserving blocked source token managed by recipient.",
+      "type": "object",
+      "properties": {
+        "recipientUid": { "type": "string" },
+        "sourceToken": { "type": "string" },
+        "reason": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["recipientUid", "sourceToken", "createdAt"]
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "Privacy-safe notification item containing no raw anonymous message text.",
+      "type": "object",
+      "properties": {
+        "recipientUid": { "type": "string" },
+        "type": { "type": "string", "enum": ["NEW_MESSAGE", "MODERATION", "SECURITY"] },
+        "title": { "type": "string" },
+        "preview": { "type": "string" },
+        "referenceId": { "type": "string" },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["recipientUid", "type", "title", "preview", "read", "createdAt", "updatedAt"]
+    },
+    "QuestionPrompt": {
+      "title": "QuestionPrompt",
+      "description": "Curated question prompt suggestion for discovery and drop links.",
+      "type": "object",
+      "properties": {
+        "text": { "type": "string" },
+        "category": { "type": "string" },
+        "active": { "type": "boolean" }
+      },
+      "required": ["text", "category", "active"]
+    }
+  },
+  "firestore": {
+    "/usernames/{usernameLower}": {
+      "schema": { "$ref": "UsernameReservation" },
+      "description": "Unique lowercase username reservation lookup."
+    },
+    "/publicProfiles/{usernameLower}": {
+      "schema": { "$ref": "PublicProfile" },
+      "description": "PII-free public profile for anonymous drop links."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "UserAccount" },
+      "description": "Owner-only private user account document."
+    },
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "UserSettings" },
+      "description": "Owner-only user settings preferences document."
+    },
+    "/users/{userId}/messages/{messageId}": {
+      "schema": { "$ref": "AnonymousMessage" },
+      "description": "Owner-only private anonymous inbox messages."
+    },
+    "/users/{userId}/replies/{replyId}": {
+      "schema": { "$ref": "ReplyCard" },
+      "description": "Owner-only reply drafts and published card records."
+    },
+    "/users/{userId}/reports/{reportId}": {
+      "schema": { "$ref": "AbuseReport" },
+      "description": "Owner-only abuse report and appeal history."
+    },
+    "/users/{userId}/blocks/{blockId}": {
+      "schema": { "$ref": "BlockedSource" },
+      "description": "Owner-only privacy-preserving blocklist."
+    },
+    "/users/{userId}/notifications/{notificationId}": {
+      "schema": { "$ref": "NotificationItem" },
+      "description": "Owner-only lock-screen-safe notifications."
+    },
+    "/publishedCards/{cardId}": {
+      "schema": { "$ref": "PublishedCard" },
+      "description": "Consent-published response cards visible to signed-in community users."
+    },
+    "/questionPrompts/{promptId}": {
+      "schema": { "$ref": "QuestionPrompt" },
+      "description": "Curated active question prompts (read-only to clients)."
+    }
+  }
+}

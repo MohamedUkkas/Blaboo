@@ -1,0 +1,455 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Deny-by-default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Shared Security Primitives ----
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidUsername(u) {
+      return u is string && u.size() >= 3 && u.size() <= 20 && u.matches('^[a-zA-Z0-9_]+$');
+    }
+
+    function isValidUsernameLower(u) {
+      return u is string && u.size() >= 3 && u.size() <= 20 && u.matches('^[a-z0-9_]+$');
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    // ---- Validation Blueprints ----
+    function isValidUsernameReservation(data, usernameLower) {
+      return data.keys().hasAll(['ownerUid', 'username', 'usernameLower', 'createdAt']) &&
+             data.keys().hasOnly(['ownerUid', 'username', 'usernameLower', 'createdAt']) &&
+             data.ownerUid is string && data.ownerUid == request.auth.uid &&
+             isValidUsername(data.username) &&
+             isValidUsernameLower(data.usernameLower) &&
+             data.usernameLower == usernameLower &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidPublicProfile(data, usernameLower) {
+      return data.keys().hasAll([
+               'ownerUid', 'username', 'usernameLower', 'displayName',
+               'acceptingMessages', 'filterSensitive', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'ownerUid', 'username', 'usernameLower', 'displayName', 'bio',
+               'avatarPreset', 'themeId', 'acceptingMessages', 'filterSensitive',
+               'promptText', 'createdAt', 'updatedAt'
+             ]) &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             isValidUsername(data.username) &&
+             isValidUsernameLower(data.usernameLower) &&
+             data.usernameLower == usernameLower &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40 &&
+             isOptionalString(data, 'bio', 180) &&
+             isOptionalString(data, 'avatarPreset', 32) &&
+             isOptionalString(data, 'themeId', 32) &&
+             isOptionalString(data, 'promptText', 120) &&
+             data.acceptingMessages is bool &&
+             data.filterSensitive is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidUserAccount(data, userId) {
+      return data.keys().hasAll([
+               'uid', 'username', 'usernameLower', 'displayName',
+               'onboardingComplete', 'accountStatus', 'totalReceived',
+               'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'uid', 'email', 'username', 'usernameLower', 'displayName', 'bio',
+               'avatarPreset', 'themeId', 'onboardingComplete', 'accountStatus',
+               'totalReceived', 'lastUsernameChangeAt', 'createdAt', 'updatedAt'
+             ]) &&
+             data.uid is string && data.uid == userId &&
+             isOptionalString(data, 'email', 160) &&
+             ((data.username == '' && data.usernameLower == '') ||
+              (isValidUsername(data.username) && isValidUsernameLower(data.usernameLower))) &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40 &&
+             isOptionalString(data, 'bio', 180) &&
+             isOptionalString(data, 'avatarPreset', 32) &&
+             isOptionalString(data, 'themeId', 32) &&
+             data.onboardingComplete is bool &&
+             data.accountStatus in ['ACTIVE', 'PAUSED'] &&
+             data.totalReceived is int && data.totalReceived >= 0 &&
+             (!('lastUsernameChangeAt' in data) || isValidTimestamp(data.lastUsernameChangeAt)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidUserSettings(data) {
+      return data.keys().hasAll(['themeMode', 'accentTheme', 'acceptingMessages', 'filterSensitive', 'updatedAt']) &&
+             data.keys().hasOnly([
+               'themeMode', 'accentTheme', 'acceptingMessages', 'filterSensitive',
+               'requirePromptContext', 'blockLinksInMessages', 'lockScreenPrivacy',
+               'notifyNewMessages', 'notifyModeration', 'showWatermarkOnCards', 'updatedAt'
+             ]) &&
+             data.themeMode in ['SYSTEM', 'LIGHT', 'DARK'] &&
+             data.accentTheme in ['ELECTRIC', 'CORAL', 'MINT', 'SUNSET'] &&
+             data.acceptingMessages is bool &&
+             data.filterSensitive is bool &&
+             (!('requirePromptContext' in data) || data.requirePromptContext is bool) &&
+             (!('blockLinksInMessages' in data) || data.blockLinksInMessages is bool) &&
+             (!('lockScreenPrivacy' in data) || data.lockScreenPrivacy is bool) &&
+             (!('notifyNewMessages' in data) || data.notifyNewMessages is bool) &&
+             (!('notifyModeration' in data) || data.notifyModeration is bool) &&
+             (!('showWatermarkOnCards' in data) || data.showWatermarkOnCards is bool) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAnonymousMessage(data, recipientUserId) {
+      return data.keys().hasAll([
+               'recipientUid', 'content', 'status', 'starred',
+               'moderationStatus', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'recipientUid', 'content', 'promptTag', 'status',
+               'starred', 'moderationStatus', 'replyId', 'createdAt', 'updatedAt'
+             ]) &&
+             data.recipientUid is string && data.recipientUid == recipientUserId &&
+             data.content is string && data.content.size() >= 1 && data.content.size() <= 300 &&
+             isOptionalString(data, 'promptTag', 120) &&
+             isOptionalString(data, 'replyId', 128) &&
+             data.status in ['UNREAD', 'READ', 'ARCHIVED'] &&
+             data.starred is bool &&
+             data.moderationStatus in ['CLEAN', 'FLAGGED', 'HIDDEN'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidReplyCard(data, recipientUserId) {
+      return data.keys().hasAll([
+               'recipientUid', 'messageId', 'questionText', 'responseText',
+               'templateId', 'showIdentity', 'showWatermark',
+               'publicationStatus', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'recipientUid', 'messageId', 'questionText', 'responseText',
+               'templateId', 'showIdentity', 'showWatermark',
+               'publicationStatus', 'publishedAt', 'createdAt', 'updatedAt'
+             ]) &&
+             data.recipientUid is string && data.recipientUid == recipientUserId &&
+             data.messageId is string && data.messageId.size() >= 1 && data.messageId.size() <= 128 &&
+             data.questionText is string && data.questionText.size() >= 1 && data.questionText.size() <= 300 &&
+             data.responseText is string && data.responseText.size() >= 1 && data.responseText.size() <= 500 &&
+             data.templateId in ['MINIMAL', 'GRADIENT', 'PLAYFUL', 'DARK', 'COLORFUL', 'EDITORIAL'] &&
+             data.showIdentity is bool &&
+             data.showWatermark is bool &&
+             data.publicationStatus in ['DRAFT', 'PUBLISHED'] &&
+             (!('publishedAt' in data) || isValidTimestamp(data.publishedAt)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPublishedCard(data) {
+      return data.keys().hasAll([
+               'ownerUid', 'questionText', 'responseText', 'templateId',
+               'showIdentity', 'showWatermark', 'published', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'ownerUid', 'username', 'displayName', 'questionText', 'responseText',
+               'templateId', 'showIdentity', 'showWatermark', 'published', 'createdAt', 'updatedAt'
+             ]) &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             isOptionalString(data, 'username', 20) &&
+             isOptionalString(data, 'displayName', 40) &&
+             data.questionText is string && data.questionText.size() >= 1 && data.questionText.size() <= 300 &&
+             data.responseText is string && data.responseText.size() >= 1 && data.responseText.size() <= 500 &&
+             data.templateId in ['MINIMAL', 'GRADIENT', 'PLAYFUL', 'DARK', 'COLORFUL', 'EDITORIAL'] &&
+             data.showIdentity is bool &&
+             data.showWatermark is bool &&
+             data.published is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAbuseReport(data, userId) {
+      return data.keys().hasAll([
+               'reporterUid', 'targetType', 'targetId', 'reason',
+               'status', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'reporterUid', 'targetType', 'targetId', 'reason',
+               'details', 'status', 'appealNote', 'createdAt', 'updatedAt'
+             ]) &&
+             data.reporterUid is string && data.reporterUid == userId &&
+             data.targetType in ['MESSAGE', 'PROFILE'] &&
+             data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
+             data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 80 &&
+             isOptionalString(data, 'details', 500) &&
+             isOptionalString(data, 'appealNote', 300) &&
+             data.status in ['OPEN', 'REVIEWED', 'APPEALED', 'CLOSED'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidBlockedSource(data, userId) {
+      return data.keys().hasAll(['recipientUid', 'sourceToken', 'createdAt']) &&
+             data.keys().hasOnly(['recipientUid', 'sourceToken', 'reason', 'createdAt']) &&
+             data.recipientUid is string && data.recipientUid == userId &&
+             data.sourceToken is string && data.sourceToken.size() >= 4 && data.sourceToken.size() <= 128 &&
+             isOptionalString(data, 'reason', 120) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidNotificationItem(data, userId) {
+      return data.keys().hasAll([
+               'recipientUid', 'type', 'title', 'preview', 'read', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'recipientUid', 'type', 'title', 'preview', 'referenceId',
+               'read', 'createdAt', 'updatedAt'
+             ]) &&
+             data.recipientUid is string && data.recipientUid == userId &&
+             data.type in ['NEW_MESSAGE', 'MODERATION', 'SECURITY'] &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             data.preview is string && data.preview.size() >= 1 && data.preview.size() <= 140 &&
+             isOptionalString(data, 'referenceId', 128) &&
+             data.read is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // ---- Collection Rules ----
+
+    // 1. Atomic Username Reservations (no list to prevent enumeration)
+    match /usernames/{usernameLower} {
+      allow get: if isSignedIn() && isValidId(usernameLower);
+      allow list: if false;
+      allow create: if isSignedIn() &&
+                       isValidId(usernameLower) &&
+                       isValidUsernameReservation(incoming(), usernameLower);
+      allow update: if false;
+      allow delete: if isSignedIn() &&
+                       isValidId(usernameLower) &&
+                       existing().ownerUid == request.auth.uid;
+    }
+
+    // 2. Public Profiles (Split Collection: zero PII; public get for /u/{username} web links)
+    match /publicProfiles/{usernameLower} {
+      allow get: if isValidId(usernameLower);
+      allow list: if isSignedIn() && resource.data.acceptingMessages == true;
+      allow create: if isSignedIn() &&
+                       isValidId(usernameLower) &&
+                       isValidPublicProfile(incoming(), usernameLower) &&
+                       incoming().ownerUid == request.auth.uid;
+      allow update: if isSignedIn() &&
+                       isValidId(usernameLower) &&
+                       isValidPublicProfile(incoming(), usernameLower) &&
+                       existing().ownerUid == request.auth.uid &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'username', 'displayName', 'bio', 'avatarPreset',
+                         'themeId', 'acceptingMessages', 'filterSensitive',
+                         'promptText', 'updatedAt'
+                       ]);
+      allow delete: if isSignedIn() &&
+                       isValidId(usernameLower) &&
+                       existing().ownerUid == request.auth.uid;
+    }
+
+    // 3. Private User Account (PII isolated to owner)
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserAccount(incoming(), userId) &&
+                       incoming().totalReceived == 0;
+      allow update: if isValidId(userId) &&
+                       isValidUserAccount(incoming(), userId) &&
+                       incoming().uid == existing().uid &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (isOwner(userId) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'email', 'username', 'usernameLower', 'displayName', 'bio',
+                            'avatarPreset', 'themeId', 'onboardingComplete', 'accountStatus',
+                            'totalReceived', 'lastUsernameChangeAt', 'updatedAt'
+                          ])) ||
+                         // Atomic received-count increment when a visitor or signed-in user drops an anonymous note
+                         (existing().accountStatus == 'ACTIVE' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['totalReceived', 'updatedAt']) &&
+                          incoming().totalReceived == existing().totalReceived + 1)
+                       );
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // 4. User Settings
+      match /settings/{settingId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(settingId) &&
+                         isValidUserSettings(incoming());
+        allow update: if isOwner(userId) &&
+                         isValidId(settingId) &&
+                         isValidUserSettings(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'themeMode', 'accentTheme', 'acceptingMessages', 'filterSensitive',
+                           'requirePromptContext', 'blockLinksInMessages', 'lockScreenPrivacy',
+                           'notifyNewMessages', 'notifyModeration', 'showWatermarkOnCards', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(settingId);
+      }
+
+      // 5. Private Anonymous Inbox (zero sender identity stored; public create to active accounts)
+      match /messages/{messageId} {
+        allow get: if isOwner(userId) && isValidId(messageId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(messageId) &&
+                         isValidAnonymousMessage(incoming(), userId) &&
+                         incoming().status == 'UNREAD' &&
+                         incoming().starred == false &&
+                         incoming().moderationStatus in ['CLEAN', 'FLAGGED'] &&
+                         !('replyId' in incoming()) &&
+                         exists(/databases/$(database)/documents/users/$(userId)) &&
+                         get(/databases/$(database)/documents/users/$(userId)).data.accountStatus == 'ACTIVE';
+        allow update: if isOwner(userId) &&
+                         isValidId(messageId) &&
+                         isValidAnonymousMessage(incoming(), userId) &&
+                         incoming().recipientUid == existing().recipientUid &&
+                         incoming().content == existing().content &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'status', 'starred', 'moderationStatus', 'replyId', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(messageId);
+      }
+
+      // 6. Recipient Replies & Story Card Drafts
+      match /replies/{replyId} {
+        allow get: if isOwner(userId) && isValidId(replyId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(replyId) &&
+                         isValidReplyCard(incoming(), userId);
+        allow update: if isOwner(userId) &&
+                         isValidId(replyId) &&
+                         isValidReplyCard(incoming(), userId) &&
+                         incoming().recipientUid == existing().recipientUid &&
+                         incoming().messageId == existing().messageId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'responseText', 'templateId', 'showIdentity', 'showWatermark',
+                           'publicationStatus', 'publishedAt', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(replyId);
+      }
+
+      // 7. Abuse Reports & Appeals
+      match /reports/{reportId} {
+        allow get: if isOwner(userId) && isValidId(reportId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(reportId) &&
+                         isValidAbuseReport(incoming(), userId) &&
+                         incoming().status == 'OPEN';
+        allow update: if isOwner(userId) &&
+                         isValidId(reportId) &&
+                         isValidAbuseReport(incoming(), userId) &&
+                         incoming().reporterUid == existing().reporterUid &&
+                         incoming().targetType == existing().targetType &&
+                         incoming().targetId == existing().targetId &&
+                         incoming().createdAt == existing().createdAt &&
+                         existing().status != 'CLOSED' &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'status', 'appealNote', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(reportId);
+      }
+
+      // 8. Privacy-Preserving Blocklist
+      match /blocks/{blockId} {
+        allow get: if isOwner(userId) && isValidId(blockId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(blockId) &&
+                         isValidBlockedSource(incoming(), userId);
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(blockId);
+      }
+
+      // 9. Lock-Screen-Safe Notifications (public create for new anonymous drop alerts only)
+      match /notifications/{notificationId} {
+        allow get: if isOwner(userId) && isValidId(notificationId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(notificationId) &&
+                         isValidNotificationItem(incoming(), userId) &&
+                         incoming().read == false &&
+                         incoming().type in ['NEW_MESSAGE', 'MODERATION'] &&
+                         exists(/databases/$(database)/documents/users/$(userId)) &&
+                         get(/databases/$(database)/documents/users/$(userId)).data.accountStatus == 'ACTIVE';
+        allow update: if isOwner(userId) &&
+                         isValidId(notificationId) &&
+                         isValidNotificationItem(incoming(), userId) &&
+                         incoming().recipientUid == existing().recipientUid &&
+                         incoming().type == existing().type &&
+                         incoming().title == existing().title &&
+                         incoming().preview == existing().preview &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['read', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(notificationId);
+      }
+    }
+
+    // 10. Consent-Published Response Cards Showcase
+    match /publishedCards/{cardId} {
+      allow get: if isSignedIn() && isValidId(cardId);
+      allow list: if isSignedIn() && resource.data.published == true;
+      allow create: if isSignedIn() &&
+                       isValidId(cardId) &&
+                       isValidPublishedCard(incoming()) &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().published == true;
+      allow update: if isSignedIn() &&
+                       isValidId(cardId) &&
+                       isValidPublishedCard(incoming()) &&
+                       existing().ownerUid == request.auth.uid &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'username', 'displayName', 'responseText', 'templateId',
+                         'showIdentity', 'showWatermark', 'published', 'updatedAt'
+                       ]);
+      allow delete: if isSignedIn() &&
+                       isValidId(cardId) &&
+                       existing().ownerUid == request.auth.uid;
+    }
+
+    // 11. Curated Question Prompts (Read-Only to Clients)
+    match /questionPrompts/{promptId} {
+      allow get: if isSignedIn() && isValidId(promptId);
+      allow list: if isSignedIn() && resource.data.active == true;
+      allow create, update, delete: if false;
+    }
+  }
+}
