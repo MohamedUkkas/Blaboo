@@ -25,6 +25,11 @@ enum class MessageStatus {
     ARCHIVED,
 }
 
+enum class MessageSource(val wireValue: String) {
+    ANONYMOUS("anonymous"),
+    INSTAGRAM_DM("instagram_dm"),
+}
+
 enum class ModerationStatus {
     CLEAN,
     FLAGGED,
@@ -122,6 +127,8 @@ data class PublicProfile(
     val acceptingMessages: Boolean = true,
     val filterSensitive: Boolean = true,
     val promptText: String = "",
+    val instagramConnected: Boolean = false,
+    val instagramUsername: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 )
@@ -154,11 +161,51 @@ data class AnonymousMessage(
     val starred: Boolean = false,
     val moderationStatus: String = "CLEAN",
     val replyId: String = "",
+    val source: String = "anonymous",
+    val instagramMessageId: String = "",
+    val instagramConversationId: String = "",
+    val instagramIdentityId: String = "",
+    val correlationCode: String = "",
+    val originVerified: Boolean = false,
+    val deliveryStatus: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
     fun messageStatusEnum(): MessageStatus = safeEnum(status, MessageStatus.UNREAD)
     fun moderationStatusEnum(): ModerationStatus = safeEnum(moderationStatus, ModerationStatus.CLEAN)
+    fun isInstagramDm(): Boolean = source.equals(MessageSource.INSTAGRAM_DM.wireValue, ignoreCase = true)
+}
+
+@Keep
+@IgnoreExtraProperties
+data class InstagramIdentity(
+    @DocumentId val id: String = "",
+    val igsid: String = "",
+    val username: String = "",
+    val usernameVerified: Boolean = false,
+    val displayName: String = "",
+    val profilePicUrl: String = "",
+    val connectedAccountId: String = "",
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class InstagramConnection(
+    @DocumentId val id: String = "",
+    val ownerUid: String = "",
+    val igAccountId: String = "",
+    val igUsername: String = "",
+    val accountType: String = "",
+    val status: String = "DISCONNECTED",
+    val permissionStatus: String = "MISSING",
+    val webhookStatus: String = "PENDING",
+    val lastError: String = "",
+    @ServerTimestamp val tokenExpiresAt: Timestamp? = null,
+    @ServerTimestamp val lastSyncedAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+    val isConnected: Boolean get() = status.equals("CONNECTED", ignoreCase = true)
 }
 
 @Keep

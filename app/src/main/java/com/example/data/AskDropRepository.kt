@@ -18,9 +18,13 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 
 class AskDropRepository(
     private val db: FirebaseFirestore,
@@ -113,6 +117,55 @@ class AskDropRepository(
                 OperationType.LIST,
                 uid,
             )
+        )
+    }
+
+    fun observeInstagramConnection(uid: String): Flow<InstagramConnection> = flow {
+        if (uid.isBlank()) {
+            emit(InstagramConnection())
+            return@flow
+        }
+        val path = "users/$uid/instagramConnections/default"
+        emitAll(
+            safeLogFlow(
+                db.collection("users").document(uid).collection("instagramConnections").document("default")
+                    .snapshots()
+                    .map { snap ->
+                        if (snap.exists()) {
+                            snap.toObject(InstagramConnection::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                                ?: InstagramConnection()
+                        } else InstagramConnection()
+                    },
+                path,
+                OperationType.GET,
+                uid,
+            ).catch {
+                emit(InstagramConnection())
+            }
+        )
+    }
+
+    fun observeInstagramIdentities(uid: String): Flow<Map<String, InstagramIdentity>> = flow {
+        if (uid.isBlank()) {
+            emit(emptyMap())
+            return@flow
+        }
+        val path = "users/$uid/instagramIdentities"
+        emitAll(
+            safeLogFlow(
+                db.collection("users").document(uid).collection("instagramIdentities")
+                    .limit(100)
+                    .snapshots()
+                    .map { snap ->
+                        snap.toObjects(InstagramIdentity::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            .associateBy { it.igsid.ifBlank { it.id } }
+                    },
+                path,
+                OperationType.LIST,
+                uid,
+            ).catch {
+                emit(emptyMap())
+            }
         )
     }
 
@@ -609,6 +662,7 @@ class AskDropRepository(
         val msgPayload = mapOf(
             "recipientUid" to targetUid,
             "content" to cleanContent,
+            "source" to MessageSource.ANONYMOUS.wireValue,
             "promptTag" to promptTag.trim().take(120).ifEmpty { null },
             "status" to MessageStatus.UNREAD.name,
             "starred" to false,
@@ -976,7 +1030,17 @@ class AskDropRepository(
     suspend fun deleteAccountData(account: UserAccount?): Result<Unit> = try {
         val uid = requireUserId()
         val userRef = db.collection("users").document(uid)
-        val subcollections = listOf("messages", "replies", "reports", "blocks", "notifications", "settings")
+        val subcollections = listOf(
+            "messages",
+            "replies",
+            "reports",
+            "blocks",
+            "notifications",
+            "settings",
+            "instagramConnections",
+            "instagramIdentities",
+            "instagramConversations",
+        )
 
         for (col in subcollections) {
             val snap = userRef.collection(col).get().await()
@@ -1010,5 +1074,80 @@ class AskDropRepository(
     } catch (e: Exception) {
         handleFirestoreError(e, OperationType.DELETE, "users/${auth.currentUser?.uid}")
         Result.failure(e)
+    }
+
+    // ---- Instagram Messaging API Server Calls (Bearer Firebase ID Token) ----
+
+    suspend fun startInstagramOAuth(): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val user = auth.currentUser ?: return@withContext Result.failure(IllegalStateException("Please sign in first."))
+            if (!BrandConfig.hasLiveWebDomain) {
+                return@withContext Result.failure(IllegalStateException("Hosted web domain is not configured."))
+            }
+            val idToken = user.getIdToken(false).await().token
+                ?: return@withContext Result.failure(IllegalStateException("Could not verify your sign-in session."))
+            val url = URL("https://${BrandConfig.LINK_DOMAIN}/api/instagram/oauth/start")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                setRequestProperty("Authorization", "Bearer $idToken")
+                setRequestProperty("Content-Type", "application/json")
+                connectTimeout = 10_000
+                readTimeout = 10_000
+                doOutput = true
+            }
+            conn.outputStream.use { it.write("{}".toByteArray()) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val json = JSONObject(body.ifBlank { "{}" })
+            if (code in 200..299 && json.has("authorizeUrl")) {
+                Result.success(json.getString("authorizeUrl"))
+            } else {
+                val err = json.optString("error").ifBlank {
+                    "Instagram server setup is not complete yet. Check INSTAGRAM_SETUP.md."
+                }
+                Result.failure(IllegalStateException(err))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(e.message ?: "Could not reach Blaboo Instagram service."))
+        }
+    }
+
+    suspend fun disconnectInstagram(deleteMessages: Boolean): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val user = auth.currentUser ?: return@withContext Result.failure(IllegalStateException("Please sign in first."))
+            if (!BrandConfig.hasLiveWebDomain) {
+                return@withContext Result.failure(IllegalStateException("Hosted web domain is not configured."))
+            }
+            val idToken = user.getIdToken(false).await().token
+                ?: return@withContext Result.failure(IllegalStateException("Could not verify your sign-in session."))
+            val url = URL("https://${BrandConfig.LINK_DOMAIN}/api/instagram/disconnect")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                setRequestProperty("Authorization", "Bearer $idToken")
+                setRequestProperty("Content-Type", "application/json")
+                connectTimeout = 10_000
+                readTimeout = 10_000
+                doOutput = true
+            }
+            val payload = JSONObject().put("deleteMessages", deleteMessages).toString()
+            conn.outputStream.use { it.write(payload.toByteArray()) }
+            val code = conn.responseCode
+            if (code in 200..299) {
+                Result.success(Unit)
+            } else {
+                val body = conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                val err = runCatching { JSONObject(body).optString("error") }.getOrNull()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "Could not disconnect Instagram account."
+                Result.failure(IllegalStateException(err))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(e.message ?: "Could not disconnect Instagram account."))
+        }
     }
 }

@@ -433,3 +433,109 @@ test("Replies, published cards, reports, blocks, and aligned queries", async () 
   await assertFails(bob.collection("users").doc(ALICE_UID).collection("reports").get());
   await assertFails(bob.collection("users").doc(ALICE_UID).collection("blocks").get());
 });
+
+test("Instagram DM security rules block spoofing, cross-user reads, and all client token access", async () => {
+  await seedAlice(testEnv);
+  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bob = testEnv.authenticatedContext(BOB_UID).firestore();
+  const unauth = testEnv.unauthenticatedContext().firestore();
+  const ts = pastDate(1500);
+
+  // Seed server-written Instagram docs with rules disabled
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("instagramSecrets").doc(ALICE_UID).set({
+      ciphertext: "enc_secret",
+      iv: "iv",
+      authTag: "tag",
+      keyVersion: 1,
+    });
+    await db.collection("instagramAccountIndex").doc("ig_100").set({
+      ownerUid: ALICE_UID,
+      igUsername: "alice_ig",
+    });
+    await db.collection("instagramWebhookEvents").doc("evt_1").set({
+      ownerUid: ALICE_UID,
+    });
+    await db.collection("instagramOAuthStates").doc("st_1").set({
+      uid: ALICE_UID,
+    });
+    await db.collection("instagramCorrelations").doc("BLAB-123456").set({
+      recipientUid: ALICE_UID,
+    });
+    await db.collection("users").doc(ALICE_UID).collection("instagramConnections").doc("default").set({
+      ownerUid: ALICE_UID,
+      igUsername: "alice_ig",
+      status: "CONNECTED",
+    });
+    await db.collection("users").doc(ALICE_UID).collection("instagramIdentities").doc("igsid_99").set({
+      igsid: "igsid_99",
+      username: "verified_friend",
+      usernameVerified: true,
+    });
+  });
+
+  // Unauthenticated and signed-in clients CANNOT spoof source=instagram_dm or identity fields
+  await assertFails(
+    unauth.collection("users").doc(ALICE_UID).collection("messages").doc("spoof_1").set({
+      recipientUid: ALICE_UID,
+      content: "Spoofed DM",
+      source: "instagram_dm",
+      status: "UNREAD",
+      starred: false,
+      moderationStatus: "CLEAN",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    bob.collection("users").doc(ALICE_UID).collection("messages").doc("spoof_2").set({
+      recipientUid: ALICE_UID,
+      content: "Spoofed identity",
+      source: "anonymous",
+      instagramIdentityId: "igsid_99",
+      status: "UNREAD",
+      starred: false,
+      moderationStatus: "CLEAN",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Explicit anonymous source still works for public web drops
+  await assertSucceeds(
+    unauth.collection("users").doc(ALICE_UID).collection("messages").doc("anon_explicit").set({
+      recipientUid: ALICE_UID,
+      content: "Explicit anonymous drop",
+      source: "anonymous",
+      status: "UNREAD",
+      starred: false,
+      moderationStatus: "CLEAN",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Owner can read connection status & verified identities, and disconnect/delete; cannot forge them
+  await assertSucceeds(alice.collection("users").doc(ALICE_UID).collection("instagramConnections").doc("default").get());
+  await assertSucceeds(alice.collection("users").doc(ALICE_UID).collection("instagramIdentities").get());
+  await assertFails(
+    alice.collection("users").doc(ALICE_UID).collection("instagramConnections").doc("default").set({
+      status: "CONNECTED",
+    })
+  );
+
+  // Other users strictly denied
+  await assertFails(bob.collection("users").doc(ALICE_UID).collection("instagramConnections").doc("default").get());
+  await assertFails(bob.collection("users").doc(ALICE_UID).collection("instagramIdentities").get());
+  await assertFails(bob.collection("users").doc(ALICE_UID).collection("instagramConversations").get());
+
+  // Server-only collections are completely blocked to ALL clients (even owner)
+  await assertFails(alice.collection("instagramSecrets").doc(ALICE_UID).get());
+  await assertFails(alice.collection("instagramAccountIndex").doc("ig_100").get());
+  await assertFails(alice.collection("instagramWebhookEvents").doc("evt_1").get());
+  await assertFails(alice.collection("instagramOAuthStates").doc("st_1").get());
+  await assertFails(alice.collection("instagramCorrelations").doc("BLAB-123456").get());
+  await assertFails(unauth.collection("instagramSecrets").doc(ALICE_UID).get());
+});
+

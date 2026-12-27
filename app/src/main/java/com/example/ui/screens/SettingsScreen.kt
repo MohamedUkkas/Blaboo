@@ -25,18 +25,22 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -66,12 +70,16 @@ import com.example.data.AVATAR_PRESETS
 import com.example.data.AbuseReport
 import com.example.data.AccentTheme
 import com.example.data.BlockedSource
+import com.example.data.InstagramConnection
 import com.example.data.ThemeMode
 import com.example.data.UserAccount
 import com.example.data.UserSettings
 import com.example.data.safeEnum
 import com.example.ui.components.AvatarBadge
+import com.example.ui.components.formatRelativeTime
 import com.example.ui.components.shareJsonExport
+import com.example.ui.theme.MintFresh
+import com.example.ui.theme.SunshineYellow
 
 @Composable
 fun SettingsScreen(
@@ -79,11 +87,15 @@ fun SettingsScreen(
     settings: UserSettings,
     reports: List<AbuseReport>,
     blocks: List<BlockedSource>,
+    instagramConnection: InstagramConnection = InstagramConnection(),
+    isBusy: Boolean = false,
     buildExportJson: () -> String,
     onBack: () -> Unit,
     onUpdateProfile: (displayName: String, bio: String, avatarPreset: String, promptText: String) -> Unit,
     onChangeUsername: (String) -> Unit,
     onUpdateSettings: (UserSettings) -> Unit,
+    onConnectInstagram: () -> Unit = {},
+    onDisconnectInstagram: (deleteMessages: Boolean) -> Unit = {},
     onAppealReport: (reportId: String, note: String) -> Unit,
     onRemoveBlock: (blockId: String) -> Unit,
     onOpenCrisisResources: () -> Unit,
@@ -99,8 +111,56 @@ fun SettingsScreen(
     var avatarPreset by remember(account.avatarPreset) { mutableStateOf(account.avatarPreset) }
     var newUsername by remember(account.username) { mutableStateOf(account.username) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showDisconnectIgConfirm by remember { mutableStateOf(false) }
+    var deleteIgHistory by remember { mutableStateOf(false) }
     var appealTarget by remember { mutableStateOf<AbuseReport?>(null) }
     var appealNote by remember { mutableStateOf("") }
+
+    if (showDisconnectIgConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDisconnectIgConfirm = false },
+            title = { Text("Disconnect Instagram?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        "Blaboo will stop receiving incoming Instagram DMs and remove your stored access token immediately.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { deleteIgHistory = !deleteIgHistory },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(
+                            checked = deleteIgHistory,
+                            onCheckedChange = { deleteIgHistory = it },
+                        )
+                        Text(
+                            "Also delete imported Instagram DMs from my inbox",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val removeMsgs = deleteIgHistory
+                        showDisconnectIgConfirm = false
+                        deleteIgHistory = false
+                        onDisconnectInstagram(removeMsgs)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                ) {
+                    Text("Disconnect")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDisconnectIgConfirm = false }) { Text("Cancel") }
+            },
+        )
+    }
 
     if (showDeleteConfirm) {
         AlertDialog(
@@ -240,6 +300,140 @@ fun SettingsScreen(
                         ) {
                             Text("Update")
                         }
+                    }
+                }
+
+                // Connect Instagram
+                SectionCard(icon = Icons.Rounded.Forum, title = "Connect Instagram") {
+                    val isConnected = instagramConnection.isConnected
+                    val statusUpper = instagramConnection.status.uppercase()
+                    val statusBg = when (statusUpper) {
+                        "CONNECTED" -> MintFresh.copy(alpha = 0.2f)
+                        "EXPIRED", "ERROR" -> SunshineYellow.copy(alpha = 0.4f)
+                        else -> MaterialTheme.colorScheme.surfaceVariant
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (instagramConnection.igUsername.isNotBlank()) {
+                                    "@${instagramConnection.igUsername}"
+                                } else {
+                                    "No Instagram account connected"
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = if (isConnected) {
+                                    "Receiving DMs via Meta Graph API webhook"
+                                } else {
+                                    "Optional — lets visitors message you via Instagram DM"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Surface(shape = RoundedCornerShape(50), color = statusBg) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                if (isConnected) {
+                                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(14.dp), tint = MintFresh)
+                                } else if (statusUpper == "EXPIRED" || statusUpper == "ERROR") {
+                                    Icon(Icons.Rounded.WarningAmber, contentDescription = null, modifier = Modifier.size(14.dp))
+                                }
+                                Text(
+                                    text = statusUpper,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Permissions", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(instagramConnection.permissionStatus.ifBlank { "MISSING" }, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Webhook", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(instagramConnection.webhookStatus.ifBlank { "PENDING" }, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Last sync", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                text = instagramConnection.lastSyncedAt?.let { formatRelativeTime(it) } ?: "Never",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+
+                    if (instagramConnection.lastError.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = instagramConnection.lastError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(12.dp),
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Button(
+                            onClick = onConnectInstagram,
+                            enabled = !isBusy,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("connect_instagram_button"),
+                        ) {
+                            Text(if (isConnected || statusUpper == "EXPIRED" || statusUpper == "ERROR") "Reconnect" else "Connect Instagram")
+                        }
+                        if (isConnected || statusUpper == "EXPIRED" || statusUpper == "ERROR") {
+                            OutlinedButton(
+                                onClick = { showDisconnectIgConfirm = true },
+                                enabled = !isBusy,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("disconnect_instagram_button"),
+                            ) {
+                                Text("Disconnect")
+                            }
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "Setup requirements: an Instagram Professional (Business or Creator) account, a configured Meta Developer App with instagram_business_basic and instagram_business_manage_messages approved in App Review, and webhook subscription active on your backend. Anonymous drops continue working without Instagram.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(12.dp),
+                        )
                     }
                 }
 

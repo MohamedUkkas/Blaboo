@@ -10,6 +10,8 @@ import com.example.data.AskDropRepository
 import com.example.data.BlockedSource
 import com.example.data.CardTemplate
 import com.example.data.ClientRateLimiter
+import com.example.data.InstagramConnection
+import com.example.data.InstagramIdentity
 import com.example.data.MessageStatus
 import com.example.data.ModerationAssessment
 import com.example.data.ModerationEngine
@@ -78,6 +80,14 @@ class AskDropViewModel(
 
     val messagesState: StateFlow<UiState<List<AnonymousMessage>>> =
         repository.observeMessages(currentUserId).asUiState("inbox")
+
+    val instagramConnection: StateFlow<InstagramConnection> =
+        repository.observeInstagramConnection(currentUserId)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), InstagramConnection())
+
+    val instagramIdentities: StateFlow<Map<String, InstagramIdentity>> =
+        repository.observeInstagramIdentities(currentUserId)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyMap())
 
     val replies: StateFlow<List<ReplyCard>> =
         repository.observeReplies(currentUserId)
@@ -456,6 +466,35 @@ class AskDropViewModel(
                 onDeleted()
             }.onFailure {
                 showMessage(friendlyFirestoreMessage(it, "Could not delete account data."))
+            }
+        }
+    }
+
+    fun startInstagramConnect(onOpenUrl: (String) -> Unit) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.startInstagramOAuth()
+            _isBusy.value = false
+            res.onSuccess { authUrl ->
+                onOpenUrl(authUrl)
+            }.onFailure { err ->
+                showMessage(err.message ?: "Instagram integration is awaiting Meta app setup.")
+            }
+        }
+    }
+
+    fun disconnectInstagram(deleteMessages: Boolean) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.disconnectInstagram(deleteMessages)
+            _isBusy.value = false
+            res.onSuccess {
+                showMessage(
+                    if (deleteMessages) "Instagram disconnected and DM history removed."
+                    else "Instagram disconnected."
+                )
+            }.onFailure { err ->
+                showMessage(err.message ?: "Could not disconnect Instagram.")
             }
         }
     }

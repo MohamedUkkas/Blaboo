@@ -54,6 +54,8 @@ export interface PublicProfile {
   acceptingMessages: boolean;
   filterSensitive: boolean;
   promptText: string;
+  instagramConnected: boolean;
+  instagramUsername: string;
 }
 
 export async function fetchPublicProfile(rawUsername: string): Promise<PublicProfile | null> {
@@ -75,6 +77,8 @@ export async function fetchPublicProfile(rawUsername: string): Promise<PublicPro
     acceptingMessages: Boolean(data.acceptingMessages),
     filterSensitive: Boolean(data.filterSensitive),
     promptText: typeof data.promptText === "string" ? data.promptText : "",
+    instagramConnected: Boolean(data.instagramConnected),
+    instagramUsername: typeof data.instagramUsername === "string" ? data.instagramUsername : "",
   };
 }
 
@@ -100,6 +104,7 @@ export async function sendAnonymousDrop(params: {
   const messagePayload: Record<string, unknown> = {
     recipientUid: recipient.ownerUid,
     content,
+    source: "anonymous",
     status: "UNREAD",
     starred: false,
     moderationStatus,
@@ -151,4 +156,34 @@ export function friendlyFirebaseError(error: unknown): string {
   return error instanceof Error && error.message
     ? error.message
     : "Something went wrong. Please try again.";
+}
+
+export interface InstagramCorrelationResponse {
+  code: string;
+  expiresAtMs: number;
+  instagramUsername: string;
+  dmLink: string;
+}
+
+export async function requestInstagramCorrelation(
+  usernameLower: string,
+  promptTag = "",
+): Promise<InstagramCorrelationResponse> {
+  const resp = await fetch("/api/instagram/correlation", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username: usernameLower, promptTag }),
+  });
+  const json = (await resp.json().catch(() => ({}))) as Partial<InstagramCorrelationResponse> & {
+    error?: string;
+  };
+  if (!resp.ok || !json.code || !json.dmLink) {
+    throw new Error(json.error || "Could not prepare Instagram DM attribution code.");
+  }
+  return {
+    code: json.code,
+    expiresAtMs: Number(json.expiresAtMs ?? Date.now() + 7_200_000),
+    instagramUsername: String(json.instagramUsername ?? ""),
+    dmLink: json.dmLink,
+  };
 }

@@ -1,6 +1,7 @@
 package com.example
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -193,6 +194,8 @@ private fun AuthenticatedHost(
     val accountState by vm.accountState.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val messagesState by vm.messagesState.collectAsStateWithLifecycle()
+    val instagramConnection by vm.instagramConnection.collectAsStateWithLifecycle()
+    val instagramIdentities by vm.instagramIdentities.collectAsStateWithLifecycle()
     val replies by vm.replies.collectAsStateWithLifecycle()
     val notifications by vm.notifications.collectAsStateWithLifecycle()
     val reports by vm.reports.collectAsStateWithLifecycle()
@@ -247,6 +250,8 @@ private fun AuthenticatedHost(
                         account = account,
                         vm = vm,
                         messagesState = messagesState,
+                        instagramConnection = instagramConnection,
+                        instagramIdentities = instagramIdentities,
                         replies = replies,
                         notifications = notifications,
                         reports = reports,
@@ -277,6 +282,8 @@ private fun MainAppShell(
     account: UserAccount,
     vm: AskDropViewModel,
     messagesState: UiState<List<AnonymousMessage>>,
+    instagramConnection: com.example.data.InstagramConnection,
+    instagramIdentities: Map<String, com.example.data.InstagramIdentity>,
     replies: List<com.example.data.ReplyCard>,
     notifications: List<com.example.data.NotificationItem>,
     reports: List<com.example.data.AbuseReport>,
@@ -394,11 +401,14 @@ private fun MainAppShell(
                             )
                         }
                         SubScreen.Settings -> {
+                            val context = LocalContext.current
                             SettingsScreen(
                                 account = account,
                                 settings = settings,
                                 reports = reports,
                                 blocks = blocks,
+                                instagramConnection = instagramConnection,
+                                isBusy = isBusy,
                                 buildExportJson = {
                                     vm.repository.buildExportJson(account, settings, messagesList, replies, reports)
                                 },
@@ -408,6 +418,16 @@ private fun MainAppShell(
                                 },
                                 onChangeUsername = { vm.changeUsername(account, settings, it) },
                                 onUpdateSettings = { vm.updateSettings(account, it) },
+                                onConnectInstagram = {
+                                    vm.startInstagramConnect { authUrl ->
+                                        runCatching {
+                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(authUrl)))
+                                        }.onFailure {
+                                            vm.showMessage("Could not open browser for Instagram sign-in.")
+                                        }
+                                    }
+                                },
+                                onDisconnectInstagram = vm::disconnectInstagram,
                                 onAppealReport = vm::appealReport,
                                 onRemoveBlock = vm::removeBlock,
                                 onOpenCrisisResources = vm::openCrisisAlert,
@@ -438,6 +458,7 @@ private fun MainAppShell(
                                 )
                                 MainTab.INBOX -> InboxScreen(
                                     messagesState = messagesState,
+                                    instagramIdentities = instagramIdentities,
                                     onReplyMessage = { subScreen = SubScreen.ReplyStudio(it) },
                                     onMarkRead = { vm.updateMessageStatus(it.id, MessageStatus.READ) },
                                     onToggleStar = vm::toggleMessageStar,

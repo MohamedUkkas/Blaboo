@@ -3,9 +3,11 @@ import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
+  Copy,
   Dice5,
   ExternalLink,
   HeartHandshake,
+  Instagram,
   Lock,
   MessageCircleHeart,
   PauseCircle,
@@ -31,13 +33,16 @@ import {
   fetchPublicProfile,
   friendlyFirebaseError,
   isFirebaseConfigured,
+  requestInstagramCorrelation,
   sendAnonymousDrop,
+  type InstagramCorrelationResponse,
   type PublicProfile,
 } from "./firebase";
 
 type Route =
   | { page: "home" }
   | { page: "drop"; username: string }
+  | { page: "ig_callback" }
   | { page: "privacy" }
   | { page: "safety" };
 
@@ -45,6 +50,7 @@ function parseRoute(pathname: string): Route {
   const clean = pathname.replace(/\/+$/, "") || "/";
   if (clean === "/privacy") return { page: "privacy" };
   if (clean === "/safety") return { page: "safety" };
+  if (clean === "/instagram-connected") return { page: "ig_callback" };
   const match = clean.match(/^\/u\/([^/]+)$/);
   if (match) {
     return { page: "drop", username: decodeURIComponent(match[1]) };
@@ -126,6 +132,7 @@ export default function App() {
         {route.page === "drop" && (
           <DropView username={route.username} onBack={() => navigate("/")} />
         )}
+        {route.page === "ig_callback" && <InstagramCallbackView onBack={() => navigate("/")} />}
         {route.page === "privacy" && <PrivacyView onBack={() => navigate("/")} />}
         {route.page === "safety" && <SafetyView onBack={() => navigate("/")} />}
       </main>
@@ -291,6 +298,12 @@ function DropView({ username, onBack }: { username: string; onBack: () => void }
   const [profile, setProfile] = useState<PublicProfile | null>(null);
   const [loadError, setLoadError] = useState<string>("");
 
+  const [sendMode, setSendMode] = useState<"anonymous" | "instagram">("anonymous");
+  const [correlation, setCorrelation] = useState<InstagramCorrelationResponse | null>(null);
+  const [corrLoading, setCorrLoading] = useState(false);
+  const [corrError, setCorrError] = useState<string | null>(null);
+  const [copiedCode, setCopiedCode] = useState(false);
+
   const [message, setMessage] = useState("");
   const [promptTag, setPromptTag] = useState("");
   const [sending, setSending] = useState(false);
@@ -322,6 +335,10 @@ function DropView({ username, onBack }: { username: string; onBack: () => void }
     setSendError(null);
     setSoftWarning(null);
     setMessage("");
+    setSendMode("anonymous");
+    setCorrelation(null);
+    setCorrError(null);
+    setCopiedCode(false);
 
     fetchPublicProfile(check.lower)
       .then((found) => {
@@ -491,7 +508,7 @@ function DropView({ username, onBack }: { username: string; onBack: () => void }
             <p className="prompt-headline">{profile.promptText || profile.bio}</p>
           )}
 
-          {!profile.acceptingMessages ? (
+          {!profile.acceptingMessages && sendMode === "anonymous" ? (
             <div className="success-panel">
               <PauseCircle size={40} color="#5B3FE0" />
               <h2>Inbox paused</h2>
@@ -505,7 +522,134 @@ function DropView({ username, onBack }: { username: string; onBack: () => void }
                 </button>
               </div>
             </div>
-          ) : sent ? (
+          ) : (
+            <>
+              <div className="mode-tabs" role="tablist" aria-label="Choose message mode">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={sendMode === "anonymous"}
+                  className={`mode-tab ${sendMode === "anonymous" ? "active" : ""}`}
+                  onClick={() => setSendMode("anonymous")}
+                >
+                  <Lock size={15} />
+                  <span>Anonymous</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={sendMode === "instagram"}
+                  className={`mode-tab ${sendMode === "instagram" ? "active" : ""}`}
+                  onClick={() => {
+                    setSendMode("instagram");
+                    if (
+                      profile.instagramConnected &&
+                      profile.instagramUsername &&
+                      !correlation &&
+                      !corrLoading
+                    ) {
+                      setCorrLoading(true);
+                      setCorrError(null);
+                      requestInstagramCorrelation(profile.usernameLower, promptTag)
+                        .then((data) => setCorrelation(data))
+                        .catch((err) =>
+                          setCorrError(err instanceof Error ? err.message : "Could not generate code."),
+                        )
+                        .finally(() => setCorrLoading(false));
+                    }
+                  }}
+                >
+                  <Instagram size={15} />
+                  <span>Send with IG</span>
+                </button>
+              </div>
+
+              {sendMode === "instagram" ? (
+                <div className="ig-panel" role="tabpanel" aria-label="Send with Instagram">
+                  {profile.instagramConnected && profile.instagramUsername ? (
+                    <>
+                      <h2>Send directly via Instagram</h2>
+                      <p>
+                        Message <strong>@{profile.instagramUsername}</strong> on Instagram. When
+                        you send a DM through Instagram, Meta provides your verified Instagram
+                        username to the recipient inside their {BRAND.appName} inbox.
+                      </p>
+                      {corrLoading ? (
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: "0.9rem" }}>
+                          <span className="spinner" style={{ color: "#5B3FE0" }} />
+                          <span>Generating your Blaboo reference code…</span>
+                        </div>
+                      ) : correlation ? (
+                        <>
+                          <div className="ig-code-box">
+                            <div>
+                              <div style={{ fontSize: "0.72rem", fontWeight: 700, color: "#665D7C" }}>
+                                Optional reference code (paste in your DM)
+                              </div>
+                              <div className="ig-code-value">{correlation.code}</div>
+                            </div>
+                            <button
+                              type="button"
+                              className="btn-secondary"
+                              style={{ minHeight: 38, padding: "0 12px" }}
+                              onClick={() => {
+                                navigator.clipboard?.writeText(correlation.code).then(() => {
+                                  setCopiedCode(true);
+                                  window.setTimeout(() => setCopiedCode(false), 2000);
+                                });
+                              }}
+                            >
+                              <Copy size={14} />
+                              <span>{copiedCode ? "Copied" : "Copy"}</span>
+                            </button>
+                          </div>
+                          <p style={{ fontSize: "0.82rem" }}>
+                            Include <strong>{correlation.code}</strong> in your DM so{" "}
+                            {profile.displayName} knows it came from their {BRAND.appName} link.
+                          </p>
+                        </>
+                      ) : (
+                        corrError && (
+                          <div className="notice-banner surface-error">
+                            <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
+                            <span>{corrError}</span>
+                          </div>
+                        )
+                      )}
+                      <a
+                        href={`https://ig.me/m/${encodeURIComponent(profile.instagramUsername)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn-ig"
+                      >
+                        <Instagram size={18} />
+                        <span>Open Instagram DM</span>
+                        <ExternalLink size={15} />
+                      </a>
+                      <p style={{ fontSize: "0.78rem", textAlign: "center" }}>
+                        Anonymous website notes never share your Instagram handle. Only DMs you send
+                        inside Instagram include Meta-verified identity.
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <h2>Instagram DM not connected</h2>
+                      <p>
+                        @{profile.username} hasn&apos;t connected an Instagram Professional account
+                        to {BRAND.appName} yet. You can still send an anonymous message right here!
+                      </p>
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        onClick={() => setSendMode("anonymous")}
+                      >
+                        <Lock size={16} />
+                        <span>Switch to Anonymous Message</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              ) : sent ? (
             <div className="success-panel" role="status" aria-live="polite">
               <CheckCircle2 size={44} color="#19A974" />
               <h2>Drop delivered!</h2>
@@ -611,6 +755,8 @@ function DropView({ username, onBack }: { username: string; onBack: () => void }
                 <span>No login · Zero sender identity saved · Safety filters active</span>
               </div>
             </form>
+              )}
+            </>
           )}
         </div>
       </section>
@@ -699,3 +845,34 @@ function SafetyView({ onBack }: { onBack: () => void }) {
     </div>
   );
 }
+
+function InstagramCallbackView({ onBack }: { onBack: () => void }) {
+  const params = new URLSearchParams(window.location.search);
+  const status = params.get("status") || "error";
+  const detail = params.get("detail") || "";
+  const isConnected = status === "connected";
+
+  return (
+    <div className="container-narrow">
+      <div className="state-card">
+        {isConnected ? (
+          <CheckCircle2 size={44} color="#19A974" />
+        ) : (
+          <AlertTriangle size={40} color="#E53955" />
+        )}
+        <h1>{isConnected ? "Instagram connected!" : "Instagram connection incomplete"}</h1>
+        <p>
+          {isConnected
+            ? detail
+              ? `Your Instagram Professional account @${detail} is now linked to ${BRAND.appName}. Return to the app to view status and incoming DMs.`
+              : `Your Instagram Professional account is linked to ${BRAND.appName}.`
+            : detail || "Authorization was cancelled or could not be completed. Please retry from Blaboo Settings."}
+        </p>
+        <button type="button" className="btn-primary" onClick={onBack}>
+          Back to {BRAND.appName}
+        </button>
+      </div>
+    </div>
+  );
+}
+

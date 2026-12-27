@@ -62,7 +62,7 @@ service cloud.firestore {
              data.keys().hasOnly([
                'ownerUid', 'username', 'usernameLower', 'displayName', 'bio',
                'avatarPreset', 'themeId', 'acceptingMessages', 'filterSensitive',
-               'promptText', 'createdAt', 'updatedAt'
+               'promptText', 'instagramConnected', 'instagramUsername', 'createdAt', 'updatedAt'
              ]) &&
              data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
              isValidUsername(data.username) &&
@@ -73,6 +73,8 @@ service cloud.firestore {
              isOptionalString(data, 'avatarPreset', 32) &&
              isOptionalString(data, 'themeId', 32) &&
              isOptionalString(data, 'promptText', 120) &&
+             (!('instagramConnected' in data) || data.instagramConnected is bool) &&
+             isOptionalString(data, 'instagramUsername', 40) &&
              data.acceptingMessages is bool &&
              data.filterSensitive is bool &&
              isValidTimestamp(data.createdAt) &&
@@ -133,12 +135,22 @@ service cloud.firestore {
              ]) &&
              data.keys().hasOnly([
                'recipientUid', 'content', 'promptTag', 'status',
-               'starred', 'moderationStatus', 'replyId', 'createdAt', 'updatedAt'
+               'starred', 'moderationStatus', 'replyId', 'source',
+               'instagramMessageId', 'instagramConversationId', 'instagramIdentityId',
+               'correlationCode', 'originVerified', 'deliveryStatus',
+               'createdAt', 'updatedAt'
              ]) &&
              data.recipientUid is string && data.recipientUid == recipientUserId &&
              data.content is string && data.content.size() >= 1 && data.content.size() <= 300 &&
              isOptionalString(data, 'promptTag', 120) &&
              isOptionalString(data, 'replyId', 128) &&
+             (!('source' in data) || data.source in ['anonymous', 'instagram_dm']) &&
+             isOptionalString(data, 'instagramMessageId', 128) &&
+             isOptionalString(data, 'instagramConversationId', 128) &&
+             isOptionalString(data, 'instagramIdentityId', 128) &&
+             isOptionalString(data, 'correlationCode', 32) &&
+             (!('originVerified' in data) || data.originVerified is bool) &&
+             (!('deliveryStatus' in data) || data.deliveryStatus in ['RECEIVED', 'ECHO', 'DELIVERED']) &&
              data.status in ['UNREAD', 'READ', 'ARCHIVED'] &&
              data.starred is bool &&
              data.moderationStatus in ['CLEAN', 'FLAGGED', 'HIDDEN'] &&
@@ -331,6 +343,13 @@ service cloud.firestore {
                          incoming().starred == false &&
                          incoming().moderationStatus in ['CLEAN', 'FLAGGED'] &&
                          !('replyId' in incoming()) &&
+                         (!('source' in incoming()) || incoming().source == 'anonymous') &&
+                         !('instagramMessageId' in incoming()) &&
+                         !('instagramConversationId' in incoming()) &&
+                         !('instagramIdentityId' in incoming()) &&
+                         !('originVerified' in incoming()) &&
+                         !('correlationCode' in incoming()) &&
+                         !('deliveryStatus' in incoming()) &&
                          exists(/databases/$(database)/documents/users/$(userId)) &&
                          get(/databases/$(database)/documents/users/$(userId)).data.accountStatus == 'ACTIVE';
         allow update: if isOwner(userId) &&
@@ -419,6 +438,27 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly(['read', 'updatedAt']);
         allow delete: if isOwner(userId) && isValidId(notificationId);
       }
+
+      // 9b. Instagram Connection Metadata (zero tokens; server-written, owner-readable)
+      match /instagramConnections/{connectionId} {
+        allow get, list: if isOwner(userId);
+        allow create, update: if false;
+        allow delete: if isOwner(userId);
+      }
+
+      // 9c. Verified Instagram Sender Identities (separate from message body; server-written)
+      match /instagramIdentities/{igsid} {
+        allow get, list: if isOwner(userId);
+        allow create, update: if false;
+        allow delete: if isOwner(userId);
+      }
+
+      // 9d. Instagram Conversation Threads (server-written, owner-readable)
+      match /instagramConversations/{igsid} {
+        allow get, list: if isOwner(userId);
+        allow create, update: if false;
+        allow delete: if isOwner(userId);
+      }
     }
 
     // 10. Consent-Published Response Cards Showcase
@@ -450,6 +490,23 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(promptId);
       allow list: if isSignedIn() && resource.data.active == true;
       allow create, update, delete: if false;
+    }
+
+    // 12. Server-Only Instagram Secrets, Routing Index, Deduplication, OAuth States & Correlations
+    match /instagramSecrets/{userId} {
+      allow read, write: if false;
+    }
+    match /instagramAccountIndex/{igAccountId} {
+      allow read, write: if false;
+    }
+    match /instagramWebhookEvents/{eventKey} {
+      allow read, write: if false;
+    }
+    match /instagramOAuthStates/{stateHash} {
+      allow read, write: if false;
+    }
+    match /instagramCorrelations/{code} {
+      allow read, write: if false;
     }
   }
 }
